@@ -1,99 +1,227 @@
-// The block grid: generation from a seed (rolling ground, a dirt crust over stone, sand pockets,
-// six gems in the stone and lava pools at the bottom), reading and writing cells, digging and
-// placing, and the twist: sand that nothing holds up falls, a tile at a time.
-import { AIR, BEDROCK, BLOCKS, DIRT, FALL_EVERY, GEM, GEMS, GRASS, LAVA, LAVA_POOLS, SAND, STONE, WORLD } from './config.js';
+// The floating world of Flipfall Isles: one seeded sky, a few islands hanging over empty air, each
+// one a grass cap on a tapering stone underside, with trees on top, crystal ore buried in the rock
+// and loose cloud banks drifting between the islands. Generation reads nothing but the seed and a
+// value-noise hash, so the same seed always builds the same sky.
+import { createRandom } from './random.js';
+import { AIR, BLOCKS, CLOUD, CRYSTAL, DIRT, GRASS, LEAVES, STONE, WOOD } from './blocks.js';
 
-export function createWorld(random) {
-  const w = WORLD.width;
-  const h = WORLD.height;
-  const cells = new Uint8Array(w * h);
-  const state = { cells, gems: [], surface: new Int16Array(w), fallClock: 0 };
+/** The seed used when the page names none. */
+export const DEFAULT_SEED = 7;
 
-  const index = (x, y) => y * w + x;
-  const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
-  const get = (x, y) => (inside(x, y) ? cells[index(x, y)] : BEDROCK);
-  const set = (x, y, id) => {
-    if (inside(x, y)) cells[index(x, y)] = id;
+/** The block volume the islands live in; every island floats with empty air beneath it. */
+export const SIZE = { x: 96, y: 64, z: 96 };
+
+/** The bottom of the floating world: nothing is placed below this, so the islands hang in open sky. */
+const SKY_FLOOR = 6;
+
+/** A 2D hash of a lattice point, in [0, 1); the one source of shape the islands are carved from. */
+function hash2(seed, x, z) {
+  let h = seed ^ Math.imul(x, 0x27d4eb2d) ^ Math.imul(z, 0x165667b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth 2D value noise in [0, 1) over the seed's hash lattice. */
+function createNoise(seed) {
+  const s = seed >>> 0;
+  return function noise(x, z) {
+    const xi = Math.floor(x);
+    const zi = Math.floor(z);
+    const xf = x - xi;
+    const zf = z - zi;
+    const u = xf * xf * (3 - 2 * xf);
+    const v = zf * zf * (3 - 2 * zf);
+    const a = hash2(s, xi, zi);
+    const b = hash2(s, xi + 1, zi);
+    const c = hash2(s, xi, zi + 1);
+    const d = hash2(s, xi + 1, zi + 1);
+    return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
   };
-  const solid = (x, y) => BLOCKS[get(x, y)].solid;
+}
 
-  function generate() {
-    cells.fill(AIR);
-    state.gems.length = 0;
-    let ground = WORLD.surface;
-    for (let x = 0; x < w; x += 1) {
-      ground += Math.round((random() - 0.5) * 2.2);
-      ground = Math.max(WORLD.surface - 4, Math.min(WORLD.surface + 4, ground));
-      state.surface[x] = ground;
-      for (let y = ground; y < h; y += 1) {
-        const depth = y - ground;
-        set(x, y, depth === 0 ? GRASS : depth < 4 ? DIRT : STONE);
+/** Build the world for `seed`: the block volume, the island records and the spawn point. */
+export function createWorld(seed = DEFAULT_SEED) {
+  const { x: W, y: H, z: D } = SIZE;
+  const cells = new Uint8Array(W * H * D);
+  const random = createRandom(seed);
+  const noise = createNoise(seed);
+
+  const index = (x, y, z) => (y * D + z) * W + x;
+  const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D;
+
+  /** The block at a cell, AIR outside the volume. */
+  const get = (x, y, z) => (inside(x, y, z) ? cells[index(x, y, z)] : AIR);
+  /** Write a block; cells outside the volume are ignored. */
+  const set = (x, y, z, id) => {
+    if (inside(x, y, z)) cells[index(x, y, z)] = id;
+  };
+  /** Whether a cell is a solid block the player could later stand on (clouds are not). */
+  const solidAt = (x, y, z) => {
+    const id = get(x, y, z);
+    return id !== AIR && id !== CLOUD;
+  };
+
+  const islands = [];
+  const crystals = [];
+
+  /** The surface height of a column: rolling noise, calmed toward the island's rim. */
+  function surfaceAt(x, z, topY, edge) {
+    const big = (noise(x * 0.105, z * 0.105) - 0.5) * 9;
+    const small = (noise(x * 0.31 + 11.3, z * 0.31 - 6.7) - 0.5) * 2.6;
+    return topY + Math.round((big + small) * (0.4 + 0.6 * edge));
+  }
+
+  /** Carve one island: a grass cap, two or three layers of soil and a cone of stone underneath. */
+  function carveIsland(cx, cz, radius, topY, depth) {
+    const columns = [];
+    for (let dz = -radius; dz <= radius; dz += 1) {
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        const x = cx + dx;
+        const z = cz + dz;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= radius || !inside(x, 0, z)) continue;
+        const edge = 1 - dist / radius;
+        const surf = surfaceAt(x, z, topY, edge);
+        const thick = Math.max(
+          1,
+          Math.round(1 + depth * Math.pow(edge, 0.85) * (0.72 + 0.4 * noise(x * 0.21, z * 0.21))),
+        );
+        for (let d = 0; d < thick; d += 1) {
+          const y = surf - d;
+          if (y < SKY_FLOOR || y >= H) continue;
+          const id = d === 0 ? GRASS : d <= 2 ? DIRT : STONE;
+          set(x, y, z, id);
+        }
+        columns.push({ x, z, surf, thick, edge });
       }
-      set(x, h - 1, BEDROCK);
     }
-    // Sand pockets just under the crust.
-    for (let pocket = 0; pocket < 9; pocket += 1) {
-      const cx = Math.floor(random() * w);
-      const cy = state.surface[cx] + 3 + Math.floor(random() * 6);
-      for (let dy = -1; dy <= 1; dy += 1) for (let dx = -2; dx <= 2; dx += 1) if (get(cx + dx, cy + dy) === STONE) set(cx + dx, cy + dy, SAND);
-    }
-    // Lava pools near the bottom, each a shallow basin.
-    for (let pool = 0; pool < LAVA_POOLS; pool += 1) {
-      const cx = 6 + Math.floor(random() * (w - 12));
-      for (let dx = -3; dx <= 3; dx += 1) for (let dy = 0; dy < 2; dy += 1) set(cx + dx, h - 3 - dy, LAVA);
-    }
-    // The gems, spread across the width and buried in stone.
-    for (let gem = 0; gem < GEMS; gem += 1) {
-      const x = Math.floor(((gem + 0.5) / GEMS) * w + (random() - 0.5) * 6);
-      const y = state.surface[Math.max(0, Math.min(w - 1, x))] + 7 + Math.floor(random() * (h - WORLD.surface - 14));
-      set(x, y, GEM);
-      state.gems.push([x, y]);
-    }
+    return { cx, cz, radius, topY, depth, columns };
   }
 
-  /** Dig the cell; returns the block that was there (grass digs out as dirt), or AIR when nothing could be dug. */
-  function dig(x, y) {
-    const id = get(x, y);
-    if (id === AIR || id === BEDROCK || id === LAVA || !inside(x, y)) return AIR;
-    set(x, y, AIR);
-    return id === GRASS ? DIRT : id;
-  }
-
-  /** Place block `id` in an empty cell; false when the cell is taken. */
-  function place(x, y, id) {
-    if (!inside(x, y) || get(x, y) !== AIR) return false;
-    set(x, y, id);
-    return true;
-  }
-
-  /** The twist: every loose block with air (or lava) under it drops one tile. Returns how many fell. */
-  function settle(dt) {
-    state.fallClock += dt;
-    if (state.fallClock < FALL_EVERY) return 0;
-    state.fallClock -= FALL_EVERY;
-    let fell = 0;
-    for (let y = h - 2; y >= 0; y -= 1) {
-      for (let x = 0; x < w; x += 1) {
-        const id = get(x, y);
-        if (!BLOCKS[id].loose) continue;
-        const below = get(x, y + 1);
-        if (below === AIR || below === LAVA) {
-          set(x, y + 1, below === LAVA ? STONE : id);
-          set(x, y, AIR);
-          fell += 1;
+  /** Plant a tree on a grass column: a wood trunk with a leaf cap. */
+  function plantTree(x, z, baseY) {
+    const trunk = 4 + Math.floor(random() * 3);
+    for (let i = 1; i <= trunk; i += 1) set(x, baseY + i, z, WOOD);
+    const crown = baseY + trunk;
+    for (let dy = -1; dy <= 2; dy += 1) {
+      const r = dy <= 0 ? 2 : dy === 1 ? 2 : 1;
+      for (let dx = -r; dx <= r; dx += 1) {
+        for (let dz = -r; dz <= r; dz += 1) {
+          const corner = Math.abs(dx) === r && Math.abs(dz) === r;
+          if (corner && (dy >= 0 || r === 1)) continue;
+          if (get(x + dx, crown + dy, z + dz) === AIR) set(x + dx, crown + dy, z + dz, LEAVES);
         }
       }
     }
-    return fell;
   }
 
-  /** The top solid cell of column x. */
-  function topAt(x) {
-    for (let y = 0; y < h; y += 1) if (solid(x, y)) return y;
-    return h - 1;
+  /** Bury a small crystal cluster in the stone of an island, near its underside where it can be seen. */
+  function buryCrystals(island, veins) {
+    for (let vein = 0; vein < veins; vein += 1) {
+      const col = island.columns[Math.floor(random() * island.columns.length)];
+      if (col === undefined || col.thick < 4) continue;
+      const y = col.surf - Math.round(col.thick * (0.45 + random() * 0.3));
+      for (let dy = 0; dy < 2; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          for (let dz = -1; dz <= 1; dz += 1) {
+            if (Math.abs(dx) + Math.abs(dz) === 2 && random() < 0.5) continue;
+            if (get(col.x + dx, y + dy, col.z + dz) === STONE) {
+              set(col.x + dx, y + dy, col.z + dz, CRYSTAL);
+              crystals.push([col.x + dx, y + dy, col.z + dz]);
+            }
+          }
+        }
+      }
+    }
   }
 
-  generate();
-  return { state, get, set, solid, dig, place, settle, topAt, generate, width: w, height: h };
+  /** A cloud bank: one or two ragged layers of cloud blocks, floating clear of every island. */
+  function makeCloud(cx, cz, cy, rx, rz) {
+    for (let dz = -Math.ceil(rz); dz <= Math.ceil(rz); dz += 1) {
+      for (let dx = -Math.ceil(rx); dx <= Math.ceil(rx); dx += 1) {
+        const d = (dx * dx) / (rx * rx) + (dz * dz) / (rz * rz);
+        if (d > 1) continue;
+        const edge = 1 - d;
+        if (noise((cx + dx) * 0.55, (cz + dz) * 0.55) > 0.28 + 0.22 * edge) continue;
+        set(cx + dx, cy, cz + dz, CLOUD);
+        if (noise((cx + dx) * 0.4 + 9, (cz + dz) * 0.4 - 4) > 0.55) set(cx + dx, cy + 1, cz + dz, CLOUD);
+      }
+    }
+  }
+
+  // The home island, the one the player will start on: broad, deep, and the tallest thing in the sky.
+  const homeRadius = 17 + Math.floor(random() * 3);
+  const homeTop = 40 + Math.floor(random() * 4);
+  const home = carveIsland(48, 48, homeRadius, homeTop, 14);
+  islands.push(home);
+
+  // Smaller islands around it, each at its own height: the places to build out toward later.
+  const satellites = 4;
+  for (let i = 0; i < satellites; i += 1) {
+    const angle = (i / satellites) * Math.PI * 2 + random() * 0.7 + 0.4;
+    const dist = 27 + random() * 12;
+    const radius = 5 + Math.floor(random() * 4);
+    const topY = 28 + Math.floor(random() * 20);
+    const cx = Math.round(48 + Math.cos(angle) * dist);
+    const cz = Math.round(48 + Math.sin(angle) * dist);
+    islands.push(carveIsland(cx, cz, radius, topY, 6 + Math.floor(random() * 6)));
+  }
+
+  // Trees: a small grove on the home island, a stray one or two on the larger satellites.
+  for (const island of islands) {
+    const wanted = island === home ? 6 : island.radius >= 7 ? 2 : 0;
+    let planted = 0;
+    for (let attempt = 0; attempt < 120 && planted < wanted; attempt += 1) {
+      const col = island.columns[Math.floor(random() * island.columns.length)];
+      if (col === undefined || col.edge < 0.45) continue;
+      if (get(col.x, col.surf, col.z) !== GRASS) continue;
+      if (island.columns.some((other) => other !== col && get(other.x, other.surf, other.z) === WOOD)) continue;
+      plantTree(col.x, col.z, col.surf);
+      planted += 1;
+    }
+  }
+
+  // Crystal ore under the islands: the thing worth descending for once gravity flips.
+  buryCrystals(home, 8);
+  for (const island of islands) if (island !== home) buryCrystals(island, 2);
+
+  // Clouds: banks ringing the islands' level, and two low banks under everything for the from-below view.
+  const cloudCount = 7;
+  for (let i = 0; i < cloudCount; i += 1) {
+    const angle = (i / cloudCount) * Math.PI * 2 + random();
+    const dist = 33 + random() * 20;
+    makeCloud(
+      Math.round(48 + Math.cos(angle) * dist),
+      Math.round(48 + Math.sin(angle) * dist),
+      55 + Math.floor(random() * 8),
+      4 + random() * 3,
+      3 + random() * 2,
+    );
+  }
+  makeCloud(30, 24, 22, 7, 4);
+  makeCloud(70, 68, 17, 6, 3);
+
+  // Somewhere on the home island's crown to stand.
+  let spawnY = homeTop;
+  while (spawnY > 0 && get(48, spawnY, 48) === AIR) spawnY -= 1;
+  const spawn = { x: 48.5, y: spawnY + 1, z: 48.5 };
+
+  return {
+    seed,
+    size: { ...SIZE },
+    cells,
+    get,
+    set,
+    solidAt,
+    inside,
+    islands,
+    crystals,
+    spawn,
+  };
 }
 
+/** The name of a block id, for debugging and later HUD work. */
+export function blockName(id) {
+  return BLOCKS[id]?.name ?? 'air';
+}
