@@ -42,7 +42,10 @@
 
   #lock-hint { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(7, 20, 30, 0.34); font-size: 19px; font-weight: 600; letter-spacing: 0.03em; text-shadow: 0 2px 8px rgba(4, 16, 24, 0.8); pointer-events: none; transition: opacity 200ms ease; }
   #lock-hint span { padding: 12px 22px; border: 1px solid rgba(230, 250, 255, 0.28); border-radius: 999px; background: rgba(9, 26, 38, 0.5); }
-  body.locked #lock-hint, body.shot #lock-hint, body.titling #lock-hint { opacity: 0; visibility: hidden; }
+  body.locked #lock-hint, body.shot #lock-hint { opacity: 0; visibility: hidden; }
+  /* Before a run the hint sits as a small caption in the corner, clear of the title card. */
+  body.titling #lock-hint { background: none; place-items: end; justify-items: end; padding: 0 18px 16px 0; font-size: 13px; opacity: 0.92; }
+  body.titling #lock-hint span { padding: 6px 12px; }
 
   /* The title and the two end screens: big dark cards over the live sky. */
   #title, #end { position: fixed; inset: 0; display: grid; place-items: center; padding: 22px; pointer-events: auto; background: radial-gradient(circle at 50% 34%, rgba(8, 30, 46, 0.12), rgba(4, 14, 24, 0.66)); transition: opacity 220ms ease; }

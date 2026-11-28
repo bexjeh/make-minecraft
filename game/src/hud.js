@@ -15,7 +15,8 @@ export function createHud() {
   const endButton = document.getElementById('end-button');
   let timer = 0;
 
-  const titled = (name) => name.charAt(0).toUpperCase() + name.slice(1);
+  const capitalize = (name) => name.charAt(0).toUpperCase() + name.slice(1);
+  // Seconds as m:ss for the end card; the run's clock never shows a negative time.
   const clock = (seconds) => {
     const whole = Math.max(0, Math.floor(seconds));
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
@@ -24,7 +25,7 @@ export function createHud() {
   return {
     /** Name the block number `number` (1-based) in the held-block pill. */
     setSelected(number, name) {
-      if (label !== null) label.textContent = `${number} · ${titled(name)}`;
+      if (label !== null) label.textContent = `${number} · ${capitalize(name)}`;
     },
     /** Say which way gravity pulls, and light the whole HUD for the flipped sky. */
     setGravity(flipped) {

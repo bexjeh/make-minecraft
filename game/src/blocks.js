@@ -11,6 +11,7 @@ export const LEAVES = 5;
 export const CRYSTAL = 6;
 export const CLOUD = 7;
 
+// Indexed by block id: BLOCKS[GRASS] is the grass spec, BLOCKS[AIR] the see-through empty cell.
 export const BLOCKS = [
   { name: 'air', color: 0x000000, top: 0x000000, seeThrough: true },
   { name: 'grass', color: 0x87663f, top: 0x77c65c, seeThrough: false },
@@ -27,5 +28,6 @@ export const BUILDABLE = [GRASS, DIRT, STONE, WOOD, LEAVES, CRYSTAL];
 
 /** Whether a block hides the face of the block beside it. */
 export function isOpaque(id) {
-  return id !== AIR && BLOCKS[id] !== undefined && !BLOCKS[id].seeThrough;
+  const block = BLOCKS[id];
+  return id !== AIR && block !== undefined && !block.seeThrough;
 }

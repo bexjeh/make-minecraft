@@ -99,13 +99,14 @@ export function createWorld(seed = DEFAULT_SEED) {
     return { cx, cz, radius, topY, depth, columns };
   }
 
-  /** Plant a tree on a grass column: a wood trunk with a leaf cap. */
+  /** Plant a tree on a grass column: a wood trunk with a leaf cap. The crown is two blocks thick
+   *  for its lower rows and one at the very top, with the corners of the square trimmed off. */
   function plantTree(x, z, baseY) {
     const trunk = 4 + Math.floor(random() * 3);
     for (let i = 1; i <= trunk; i += 1) set(x, baseY + i, z, WOOD);
     const crown = baseY + trunk;
     for (let dy = -1; dy <= 2; dy += 1) {
-      const r = dy <= 0 ? 2 : dy === 1 ? 2 : 1;
+      const r = dy <= 1 ? 2 : 1;
       for (let dx = -r; dx <= r; dx += 1) {
         for (let dz = -r; dz <= r; dz += 1) {
           const corner = Math.abs(dx) === r && Math.abs(dz) === r;
