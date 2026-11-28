@@ -1,6 +1,9 @@
 // The first-person player of Flipfall Isles: WASD walks over the blocks, the mouse looks around,
 // Space jumps and simple gravity pulls the body down, with an axis-by-axis AABB test against the
-// solid blocks. The camera sits at eye height; the renderer only follows the pose this gives it.
+// solid blocks. Flipping gravity turns the pull upward: the body rises, sticks to the underside of
+// a block, walks along it upside down and jumps down away from it. The camera sits at eye height
+// and its up vector follows gravity, so the whole world reads inverted; the renderer only follows
+// the pose this gives it.
 const HALF = 0.3;
 const HEIGHT = 1.78;
 const EYE = 1.62;
@@ -35,7 +38,11 @@ export function createPlayer(world, spawn) {
     yaw: home.yaw,
     pitch: home.pitch,
     onGround: false,
+    flipped: false,
   };
+
+  /** The direction gravity pulls the body, as a sign on y: -1 down, +1 up. */
+  const pull = () => (state.flipped ? 1 : -1);
 
   /** Whether the body at (x, y, z) overlaps any solid block. */
   function collides(x, y, z) {
@@ -56,7 +63,8 @@ export function createPlayer(world, spawn) {
   }
 
   /** Move one axis and stop at the first block: the collision answer for that axis. A blocked walk
-   *  over a one-block ledge steps up onto it instead of stopping dead against it. */
+   *  over a one-block ledge steps up onto it instead of stopping dead against it; with gravity
+   *  flipped the same step goes down, onto the ledge below the feet. */
   function slide(axis, amount) {
     if (amount === 0) return false;
     state[axis] += amount;
@@ -64,13 +72,13 @@ export function createPlayer(world, spawn) {
     state[axis] -= amount;
     if (axis !== 'y' && state.onGround) {
       state[axis] += amount;
-      state.y += 1.02;
+      state.y -= 1.02 * pull();
       if (!collides(state.x, state.y, state.z)) return false;
-      state.y -= 1.02;
+      state.y += 1.02 * pull();
       state[axis] -= amount;
     }
     if (axis === 'y') {
-      if (amount <= 0) state.onGround = true;
+      if (amount * pull() > 0) state.onGround = true;
       state.vy = 0;
     } else {
       state[axis === 'x' ? 'vx' : 'vz'] = 0;
@@ -97,22 +105,33 @@ export function createPlayer(world, spawn) {
     state.pitch = Math.max(-1.5, Math.min(1.5, state.pitch - dy * 0.0022));
   }
 
-  /** The unit vector the player is looking along. */
+  /** The unit vector the player is looking along: on the screen's up, which is the world's down
+   *  once gravity is flipped. */
   function forward() {
     const cos = Math.cos(state.pitch);
-    return { x: -Math.sin(state.yaw) * cos, y: Math.sin(state.pitch), z: -Math.cos(state.yaw) * cos };
+    const lift = -pull();
+    return {
+      x: -Math.sin(state.yaw) * cos,
+      y: Math.sin(state.pitch) * lift,
+      z: -Math.cos(state.yaw) * cos,
+    };
   }
 
-  /** The eye in the world. */
+  /** The eye in the world: near the head, which hangs at the bottom of the body once flipped. */
   function eye() {
-    return { x: state.x, y: state.y + EYE, z: state.z };
+    return { x: state.x, y: state.y + (state.flipped ? HEIGHT - EYE : EYE), z: state.z };
   }
 
-  /** The first-person camera pose. */
+  /** The first-person camera pose, up vector included so the world turns over with gravity. */
   function cameraPose() {
     const e = eye();
     const f = forward();
-    return { position: [e.x, e.y, e.z], target: [e.x + f.x, e.y + f.y, e.z + f.z], fov: 72 };
+    return {
+      position: [e.x, e.y, e.z],
+      target: [e.x + f.x, e.y + f.y, e.z + f.z],
+      fov: 72,
+      up: [0, state.flipped ? -1 : 1, 0],
+    };
   }
 
   /** Whether a block's cell overlaps the body (used to keep placed blocks out of the player). */
@@ -135,21 +154,37 @@ export function createPlayer(world, spawn) {
     state.vz += (wishZ - state.vz) * control;
 
     if (input.jump && state.onGround) {
-      state.vy = JUMP;
+      state.vy = -pull() * JUMP;
       state.onGround = false;
     }
-    state.vy = Math.max(state.vy - GRAVITY * dt, -TERMINAL);
+    state.vy = state.flipped
+      ? Math.min(state.vy + GRAVITY * dt, TERMINAL)
+      : Math.max(state.vy - GRAVITY * dt, -TERMINAL);
 
     slide('x', state.vx * dt);
     slide('z', state.vz * dt);
     state.onGround = false;
     slide('y', state.vy * dt);
 
+    // Risen out of the top of the sky: the pull gives out and gravity comes back down, so the body
+    // falls onto the isles instead of being lost. Dropped out of the bottom: back to the home crown.
+    if (state.flipped && state.y > world.size.y + 2) {
+      state.flipped = false;
+      return 'skyfell';
+    }
     if (state.y < -12) {
+      state.flipped = false;
       respawn();
       return 'fell';
     }
     return null;
+  }
+
+  /** Flip the pull of gravity, or set it: true falls up, false falls down. */
+  function setGravity(flipped) {
+    if (state.flipped === flipped) return;
+    state.flipped = flipped;
+    state.onGround = false;
   }
 
   return {
@@ -162,5 +197,6 @@ export function createPlayer(world, spawn) {
     cameraPose,
     overlapsBlock,
     respawn,
+    setGravity,
   };
 }

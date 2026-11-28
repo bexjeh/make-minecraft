@@ -1,8 +1,9 @@
 // Boot and the one live loop: a seeded world, a first-person player, and the wiring between the
-// keyboard, mouse, pointer lock, HUD and the voxel world. ?shot=start|play|end frames a fixed scene
-// instead (play is the player's own first-person view from spawn), paints twice and sets
-// window.__shotReady for a screenshot. window.__flipfall exposes a tiny handle for tests.
-import { AIR, BLOCKS, BUILDABLE, CLOUD } from './blocks.js';
+// keyboard, mouse, pointer lock, HUD and the voxel world. F (or the HUD button) flips gravity, which
+// turns the player and the whole sky over. ?shot=start|play|end frames a fixed scene instead (play is
+// the player's own first-person view from spawn), paints twice and sets window.__shotReady for a
+// screenshot. window.__flipfall exposes a tiny handle for tests.
+import { AIR, BLOCKS, BUILDABLE, CLOUD, CRYSTAL } from './blocks.js';
 import { createHud } from './hud.js';
 import { createPlayer } from './player.js';
 import { createRenderer } from './render.js';
@@ -22,11 +23,13 @@ const view = createRenderer(canvas, world);
 const hud = createHud();
 
 // Spawn looking out across the home island toward the nearest satellite: sky, a rim and a place to go.
-const neighbour = world.islands[1];
+const neighbour = world.satellites[0];
 const spawnYaw = Math.atan2(-(neighbour.cx - world.spawn.x), -(neighbour.cz - world.spawn.z));
 const player = createPlayer(world, { ...world.spawn, yaw: spawnYaw, pitch: -0.06 });
 
 const held = { number: 1, id: BUILDABLE[0] };
+const taken = { count: 0 };
+let flipped = false;
 
 function selectBlock(index) {
   const id = BUILDABLE[index];
@@ -43,7 +46,7 @@ function aim() {
   return world.raycast(eye, forward, REACH);
 }
 
-/** Break the aimed block and throw a puff of its colour. */
+/** Break the aimed block and throw a puff of its colour. A sky crystal goes into the count. */
 function mine() {
   const hit = aim();
   if (hit === null) return;
@@ -51,6 +54,22 @@ function mine() {
   if (id === AIR || id === CLOUD) return;
   world.set(hit.x, hit.y, hit.z, AIR);
   view.puff(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, BLOCKS[id].top);
+  if (id !== CRYSTAL) return;
+  const sky = world.skyCrystals.find((c) => !c.taken && c.x === hit.x && c.y === hit.y && c.z === hit.z);
+  if (sky === undefined) return;
+  sky.taken = true;
+  taken.count += 1;
+  hud.setCrystals(taken.count, world.skyCrystals.length);
+  hud.flash(taken.count === world.skyCrystals.length ? 'All six sky crystals — the isles are yours' : `Sky crystal ${taken.count} / ${world.skyCrystals.length}`);
+}
+
+/** Turn gravity over: the player falls up, the camera turns over and the sky goes violet. */
+function setGravity(on, say = true) {
+  flipped = on;
+  player.setGravity(on);
+  view.setGravity(on);
+  hud.setGravity(on);
+  if (say) hud.flash(on ? 'Gravity flipped — you fall up' : 'Gravity back down — feet on the isle');
 }
 
 /** Place the held block against the aimed face, never inside the player. */
@@ -87,6 +106,8 @@ function runShot(name) {
 function runGame() {
   hud.setPlaying(true);
   selectBlock(0);
+  hud.setCrystals(0, world.skyCrystals.length);
+  hud.onFlip(() => setGravity(!flipped));
   const keys = new Set();
   const input = { forward: 0, right: 0, jump: false };
   let jumpQueued = false;
@@ -123,6 +144,7 @@ function runGame() {
       const index = Number.parseInt(event.code.slice(5), 10) - 1;
       if (index >= 0 && index < BUILDABLE.length) selectBlock(index);
     }
+    if (event.code === 'KeyF' && !event.repeat) setGravity(!flipped);
     keys.add(event.code);
   });
   window.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -139,7 +161,12 @@ function runGame() {
     input.right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
     input.jump = jumpQueued || keys.has('Space');
     jumpQueued = false;
-    if (player.update(dt, input) === 'fell') hud.flash('Fell into the sky — back on the isle');
+    const result = player.update(dt, input);
+    if (result !== null) {
+      // Out of the world: the player has already turned gravity back down, so the sky follows.
+      if (flipped !== player.state.flipped) setGravity(player.state.flipped, false);
+      hud.flash(result === 'fell' ? 'Fell into the sky — back on the isle' : 'The sky let go — gravity back down');
+    }
 
     view.setTarget(locked() ? aim() : null);
     view.setCamera(player.cameraPose());
@@ -165,6 +192,15 @@ window.__flipfall = {
   },
   get vy() {
     return player.state.vy;
+  },
+  get gravity() {
+    return flipped ? 'up' : 'down';
+  },
+  setGravity(on) {
+    setGravity(on === true);
+  },
+  get crystals() {
+    return { collected: taken.count, total: world.skyCrystals.length, sites: world.skyCrystals.map((c) => ({ ...c })) };
   },
   get selectedBlock() {
     return BLOCKS[held.id].name;

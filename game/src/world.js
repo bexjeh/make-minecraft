@@ -9,7 +9,7 @@ import { AIR, BLOCKS, CLOUD, CRYSTAL, DIRT, GRASS, LEAVES, STONE, WOOD } from '.
 export const DEFAULT_SEED = 7;
 
 /** The block volume the islands live in; every island floats with empty air beneath it. */
-export const SIZE = { x: 96, y: 64, z: 96 };
+export const SIZE = { x: 96, y: 80, z: 96 };
 
 /** The bottom of the floating world: nothing is placed below this, so the islands hang in open sky. */
 const SKY_FLOOR = 6;
@@ -144,8 +144,11 @@ export function createWorld(seed = DEFAULT_SEED) {
         if (d > 1) continue;
         const edge = 1 - d;
         if (noise((cx + dx) * 0.55, (cz + dz) * 0.55) > 0.28 + 0.22 * edge) continue;
+        if (get(cx + dx, cy, cz + dz) !== AIR) continue;
         set(cx + dx, cy, cz + dz, CLOUD);
-        if (noise((cx + dx) * 0.4 + 9, (cz + dz) * 0.4 - 4) > 0.55) set(cx + dx, cy + 1, cz + dz, CLOUD);
+        if (noise((cx + dx) * 0.4 + 9, (cz + dz) * 0.4 - 4) > 0.55 && get(cx + dx, cy + 1, cz + dz) === AIR) {
+          set(cx + dx, cy + 1, cz + dz, CLOUD);
+        }
       }
     }
   }
@@ -156,7 +159,14 @@ export function createWorld(seed = DEFAULT_SEED) {
   const home = carveIsland(48, 48, homeRadius, homeTop, 14);
   islands.push(home);
 
+  // High isles hanging over the home crown: close enough that flipping gravity at spawn carries the
+  // player up onto their undersides, high enough that the home island still reads from below.
+  const highA = carveIsland(52, 45, 7, 58, 5);
+  const highB = carveIsland(40, 54, 5, 62, 4);
+  islands.push(highA, highB);
+
   // Smaller islands around it, each at its own height: the places to build out toward later.
+  const satIsles = [];
   const satellites = 4;
   for (let i = 0; i < satellites; i += 1) {
     const angle = (i / satellites) * Math.PI * 2 + random() * 0.7 + 0.4;
@@ -165,7 +175,9 @@ export function createWorld(seed = DEFAULT_SEED) {
     const topY = 28 + Math.floor(random() * 20);
     const cx = Math.round(48 + Math.cos(angle) * dist);
     const cz = Math.round(48 + Math.sin(angle) * dist);
-    islands.push(carveIsland(cx, cz, radius, topY, 6 + Math.floor(random() * 6)));
+    const island = carveIsland(cx, cz, radius, topY, 6 + Math.floor(random() * 6));
+    satIsles.push(island);
+    islands.push(island);
   }
 
   // Trees: a small grove on the home island, a stray one or two on the larger satellites.
@@ -207,6 +219,39 @@ export function createWorld(seed = DEFAULT_SEED) {
   let spawnY = homeTop;
   while (spawnY > 0 && get(48, spawnY, 48) === AIR) spawnY -= 1;
   const spawn = { x: 48.5, y: spawnY + 1, z: 48.5 };
+
+  // Sky crystals: three standing on island crowns and three hanging from the undersides of the high
+  // isles, so the twist has something glowing to collect on both faces of the sky.
+  const skyCrystals = [];
+
+  function placeSkyCrystal(island, side) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const col = island.columns[Math.floor(random() * island.columns.length)];
+      if (col === undefined || col.edge < 0.25) continue;
+      if (Math.hypot(col.x + 0.5 - spawn.x, col.z + 0.5 - spawn.z) < 7) continue;
+      if (side === 'top') {
+        if (get(col.x, col.surf, col.z) !== GRASS) continue;
+        if (get(col.x, col.surf + 1, col.z) !== AIR) continue;
+        set(col.x, col.surf + 1, col.z, CRYSTAL);
+        skyCrystals.push({ x: col.x, y: col.surf + 1, z: col.z, side });
+        return true;
+      }
+      let y = col.surf;
+      while (y > 0 && solidAt(col.x, y, col.z)) y -= 1;
+      if (y < 1 || get(col.x, y, col.z) !== AIR) continue;
+      set(col.x, y, col.z, CRYSTAL);
+      skyCrystals.push({ x: col.x, y, z: col.z, side });
+      return true;
+    }
+    return false;
+  }
+
+  placeSkyCrystal(home, 'top');
+  placeSkyCrystal(satIsles[0], 'top');
+  placeSkyCrystal(satIsles[1], 'top');
+  placeSkyCrystal(highA, 'under');
+  placeSkyCrystal(highA, 'under');
+  placeSkyCrystal(highB, 'under');
 
   /**
    * Cast from `origin` along `direction` up to `maxDistance` blocks and return the first solid block
@@ -267,7 +312,9 @@ export function createWorld(seed = DEFAULT_SEED) {
     inside,
     raycast,
     islands,
+    satellites: satIsles,
     crystals,
+    skyCrystals,
     spawn,
   };
 }

@@ -7,6 +7,14 @@ import { AIR, BLOCKS, CLOUD, isOpaque } from './blocks.js';
 /** The sky above the islands; fog fades the far clouds into it. */
 export const SKY_COLOR = 0x9ed7f2;
 
+/** The sky once gravity flips: a hot violet dusk, so the turn is unmistakable from the first frame. */
+export const SKY_FLIPPED = 0xcf93d8;
+
+const SKY_TINTS = {
+  down: { fog: SKY_COLOR, zenith: 0x3d95d6, horizon: 0xd6efff, sun: 0xfff1cf, hemiSky: 0xdff4ff, hemiGround: 0x647686 },
+  up: { fog: SKY_FLIPPED, zenith: 0x4b1d78, horizon: 0xffb8e6, sun: 0xffd8f4, hemiSky: 0x7a5aa8, hemiGround: 0xffd9f5 },
+};
+
 /** The six faces of a block: outward normal, its four corners, and how much sun the face catches. */
 const FACES = [
   { n: [0, 1, 0], c: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], shade: 1.0 },
@@ -105,12 +113,15 @@ function buildWorldGeometry(world) {
   return group;
 }
 
-/** Fit the camera to a pose `{ position, target, fov }` in world units. */
+/** Fit the camera to a pose `{ position, target, fov, up }` in world units. The pose's up vector
+ *  turns the camera over when gravity flips, so the sky is below and the islands hang overhead. */
 function aimCamera(camera, pose) {
   const [px, py, pz] = pose.position;
   const [tx, ty, tz] = pose.target;
   camera.fov = pose.fov ?? 50;
   camera.position.set(px, py, pz);
+  const [ux, uy, uz] = pose.up ?? [0, 1, 0];
+  camera.up.set(ux, uy, uz);
   camera.lookAt(tx, ty, tz);
   camera.updateProjectionMatrix();
 }
@@ -264,6 +275,21 @@ export function createRenderer(canvas, world) {
     aimCamera(camera, pose);
   }
 
+  /** Repaint the sky and move the sun under the islands when gravity turns over. */
+  function setGravity(flipped) {
+    const tint = flipped ? SKY_TINTS.up : SKY_TINTS.down;
+    scene.background.setHex(tint.fog);
+    scene.fog.color.setHex(tint.fog);
+    skyDome.material.uniforms.zenith.value.setHex(tint.zenith);
+    skyDome.material.uniforms.horizon.value.setHex(tint.horizon);
+    sun.position.set(world.size.x * 0.75 + 40, flipped ? -60 : world.size.y + 70, world.size.z * 0.3 - 30);
+    sun.color.setHex(tint.sun);
+    sun.intensity = flipped ? 2.2 : 2.6;
+    bounce.position.set(-60, flipped ? 120 : -20, -70);
+    sky.color.setHex(tint.hemiSky);
+    sky.groundColor.setHex(tint.hemiGround);
+  }
+
   function resize() {
     const width = window.innerWidth;
     const height = window.innerHeight;
@@ -280,5 +306,5 @@ export function createRenderer(canvas, world) {
     renderer.dispose();
   }
 
-  return { renderer, scene, camera, setCamera, setTarget, puff, update, render, resize, dispose };
+  return { renderer, scene, camera, setCamera, setGravity, setTarget, puff, update, render, resize, dispose };
 }

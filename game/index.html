@@ -25,6 +25,19 @@
   #message { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); font-size: 15px; font-weight: 600; padding: 8px 16px; border-radius: 10px; background: rgba(9, 26, 38, 0.62); opacity: 0; transition: opacity 220ms ease; }
   #message.on { opacity: 1; }
 
+  #gravity-panel { position: absolute; left: 22px; top: 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+  #gravity-status { font-size: 17px; font-weight: 800; letter-spacing: 0.12em; padding: 8px 15px; border-radius: 8px; color: #eaf9ff; background: rgba(9, 26, 38, 0.62); border: 1px solid rgba(180, 235, 255, 0.42); box-shadow: 0 2px 12px rgba(4, 18, 28, 0.35); transition: color 160ms ease, background 160ms ease, border-color 160ms ease; }
+  #gravity-toggle { pointer-events: auto; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: #eaf9ff; padding: 6px 12px; border-radius: 999px; background: rgba(9, 26, 38, 0.5); border: 1px solid rgba(230, 250, 255, 0.3); }
+  #gravity-toggle:hover { background: rgba(24, 56, 78, 0.75); }
+  #gravity-toggle:active { transform: translateY(1px); }
+
+  #crystal-count { position: absolute; right: 22px; top: 22px; font-size: 13px; font-weight: 750; letter-spacing: 0.1em; padding: 8px 14px; border-radius: 8px; color: #d9fff9; background: rgba(9, 26, 38, 0.58); border: 1px solid rgba(120, 244, 226, 0.4); }
+
+  body.flipped #gravity-status { color: #ffe4fb; background: rgba(72, 16, 82, 0.72); border-color: rgba(255, 178, 236, 0.85); }
+  body.flipped #crystal-count { border-color: rgba(255, 196, 240, 0.45); }
+  body.flipped #crosshair::before, body.flipped #crosshair::after { background: rgba(255, 214, 246, 0.95); }
+  body.flipped #block-label { background: rgba(56, 14, 64, 0.66); border-color: rgba(255, 186, 238, 0.35); }
+
   #lock-hint { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(7, 20, 30, 0.34); font-size: 19px; font-weight: 600; letter-spacing: 0.03em; text-shadow: 0 2px 8px rgba(4, 16, 24, 0.8); pointer-events: none; transition: opacity 200ms ease; }
   #lock-hint span { padding: 12px 22px; border: 1px solid rgba(230, 250, 255, 0.28); border-radius: 999px; background: rgba(9, 26, 38, 0.5); }
   body.locked #lock-hint, body.shot #lock-hint { opacity: 0; visibility: hidden; }
@@ -38,9 +51,14 @@
 <div id="hud">
   <div id="crosshair"></div>
   <div id="message"></div>
+  <div id="gravity-panel">
+    <div id="gravity-status">GRAVITY: DOWN</div>
+    <button id="gravity-toggle" type="button">Flip gravity (F)</button>
+  </div>
+  <div id="crystal-count">CRYSTALS 0 / 6</div>
   <div id="bottom">
     <div id="block-label">1 · Grass</div>
-    <div id="controls">WASD move · Space jump · click to look · LMB mine · RMB place · 1–6 block</div>
+    <div id="controls">WASD move · Space jump · F gravity · click to look · LMB mine · RMB place · 1–6 block</div>
   </div>
 </div>
 <div id="lock-hint"><span>Click to look around</span></div>
