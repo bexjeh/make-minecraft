@@ -1,14 +1,15 @@
 // Boot and the one live loop: a seeded world, a first-person player, and the wiring between the
 // keyboard, mouse, pointer lock, HUD and the voxel world. F (or the HUD button) flips gravity, which
-// turns the player and the whole sky over. ?shot=start|play|end frames a fixed scene instead (play is
-// the player's own first-person view from spawn), paints twice and sets window.__shotReady for a
-// screenshot. window.__flipfall exposes a tiny handle for tests.
+// turns the player and the whole sky over. ?shot=start|play|end stages a fixed scene instead (start is
+// the title over the archipelago, play is the flipped first-person view hung under the home island,
+// end is a built cabin on the crown), paints twice and sets window.__shotReady for a screenshot.
+// window.__flipfall exposes a tiny handle for tests.
 import { AIR, BLOCKS, BUILDABLE, CLOUD, CRYSTAL } from './blocks.js';
 import { createHud } from './hud.js';
 import { createPlayer } from './player.js';
 import { createRenderer } from './render.js';
 import { createSound } from './sound.js';
-import { stageShot } from './shots.js';
+import { stageBuild, stagePlay, stageStart } from './shots.js';
 import { createWorld, DEFAULT_SEED } from './world.js';
 
 const REACH = 6;
@@ -35,6 +36,8 @@ const session = { started: false, over: null, startedAt: 0 };
 // The two entry points the test handle can call; runGame fills them in.
 const hook = { start: () => {}, restart: () => {} };
 let flipped = false;
+// Set whenever a block changes, so the next frame re-meshes the world and the edit is visible.
+let stale = false;
 
 function selectBlock(index) {
   const id = BUILDABLE[index];
@@ -58,6 +61,7 @@ function mine() {
   const id = world.get(hit.x, hit.y, hit.z);
   if (id === AIR || id === CLOUD) return;
   world.set(hit.x, hit.y, hit.z, AIR);
+  stale = true;
   view.puff(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, BLOCKS[id].top);
   sound.mine();
   if (id !== CRYSTAL) return;
@@ -70,6 +74,7 @@ function collectCrystal(crystal) {
   if (crystal.taken) return;
   crystal.taken = true;
   world.set(crystal.x, crystal.y, crystal.z, AIR);
+  stale = true;
   view.puff(crystal.x + 0.5, crystal.y + 0.5, crystal.z + 0.5, BLOCKS[CRYSTAL].top);
   taken.count += 1;
   hud.setCrystals(taken.count, world.skyCrystals.length);
@@ -108,6 +113,7 @@ function restart() {
     crystal.taken = false;
     world.set(crystal.x, crystal.y, crystal.z, CRYSTAL);
   }
+  stale = true;
   taken.count = 0;
   hud.setCrystals(0, world.skyCrystals.length);
   setGravity(false, false);
@@ -147,19 +153,32 @@ function place() {
   if (!world.inside(x, y, z) || world.get(x, y, z) !== AIR) return;
   if (player.overlapsBlock(x, y, z)) return;
   world.set(x, y, z, held.id);
+  stale = true;
   sound.place();
 }
 
 function runShot(name) {
-  hud.setTitle(false);
-  hud.hideEnd();
   hud.setShot(true);
+  hud.hideEnd();
+  hud.setTitle(name === 'start');
   if (name === 'play') {
+    // The twist itself: gravity flipped, the body hanging from the home island's underside.
+    setGravity(true, false);
+    const scene = stagePlay(world);
+    player.hangUnder(scene.x, scene.underside, scene.z, scene.yaw, scene.pitch);
     hud.setPlaying(true);
-    selectBlock(0);
+    hud.setCrystals(0, world.skyCrystals.length);
+    selectBlock(3);
     view.setCamera(player.cameraPose());
+  } else if (name === 'end') {
+    hud.setPlaying(true);
+    hud.setCrystals(0, world.skyCrystals.length);
+    selectBlock(3);
+    view.setCamera(stageBuild(world));
+    view.refresh();
   } else {
-    view.setCamera(stageShot(name, world));
+    hud.setPlaying(false);
+    view.setCamera(stageStart(world));
   }
   let painted = 0;
   function paint() {
@@ -259,6 +278,10 @@ function runGame() {
       jumpQueued = false;
     }
 
+    if (stale) {
+      stale = false;
+      view.refresh();
+    }
     view.setTarget(live() && locked() ? aim() : null);
     view.setCamera(player.cameraPose());
     view.update(dt);

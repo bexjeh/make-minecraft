@@ -141,7 +141,18 @@ export function createRenderer(canvas, world) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY_COLOR);
   scene.fog = new THREE.Fog(SKY_COLOR, 120, 250);
-  scene.add(buildWorldGeometry(world));
+  let islands = buildWorldGeometry(world);
+  scene.add(islands);
+
+  /** Re-mesh the world after blocks are mined or placed, so an edit is on screen the next frame. */
+  function refresh() {
+    scene.remove(islands);
+    islands.traverse((child) => {
+      if (child.geometry !== undefined) child.geometry.dispose();
+    });
+    islands = buildWorldGeometry(world);
+    scene.add(islands);
+  }
 
   // The sky dome: deep blue overhead fading to a pale haze at the horizon, so the islands read as
   // high in open air rather than on a flat sheet of colour.
@@ -306,5 +317,5 @@ export function createRenderer(canvas, world) {
     renderer.dispose();
   }
 
-  return { renderer, scene, camera, setCamera, setGravity, setTarget, puff, update, render, resize, dispose };
+  return { renderer, scene, camera, setCamera, setGravity, setTarget, puff, update, render, refresh, resize, dispose };
 }

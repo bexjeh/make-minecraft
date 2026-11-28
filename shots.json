@@ -1,5 +1,17 @@
 [
-  { "name": "1-start.jpg", "query": "?shot=start&seed=7" },
-  { "name": "2-play.jpg", "query": "?shot=play&seed=7" },
-  { "name": "3-end.jpg", "query": "?shot=end&seed=7" }
+  {
+    "name": "1-start.jpg",
+    "query": "?shot=start&seed=7",
+    "scene": "The title card over the live sky at seed 7: a high camera looks down on the home island's grass crown and its tree, with a satellite isle lit at the lower right and the rest of the archipelago in the haze."
+  },
+  {
+    "name": "2-play.jpg",
+    "query": "?shot=play&seed=7",
+    "scene": "The twist, first person: gravity flipped, the player hung from the underside of the home island's stone cone at the rim, looking out along it under a violet-pink dusk. The islands hang stone-up with their grass undersides showing, sky crystals glow below, and the HUD reads GRAVITY: UP."
+  },
+  {
+    "name": "3-end.jpg",
+    "query": "?shot=end&seed=7",
+    "scene": "A built structure at seed 7: a stone-plinth cabin with a wood door, a leaf roof and a plank pier running out along the home island's crown toward the drop, framed from beyond the door with the HUD up."
+  }
 ]

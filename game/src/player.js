@@ -155,6 +155,15 @@ export function createPlayer(world, spawn) {
     state.onGround = false;
   }
 
+  /** Hang the body from a block's bottom face at `underside`, stuck to it and still: the screenshot
+   *  scenes use this to stand the player on an island's underside without simulating the rise. */
+  function hangUnder(x, underside, z, yaw, pitch) {
+    teleport(x, underside - HEIGHT, z);
+    state.yaw = yaw;
+    state.pitch = pitch;
+    state.onGround = true;
+  }
+
   /**
    * Advance one frame: steer the horizontal velocity toward the wish direction, jump when the feet
    * are down, fall, then slide along each axis. Returns 'fell' when the body drops out of the world.
@@ -206,6 +215,7 @@ export function createPlayer(world, spawn) {
     overlapsBlock,
     center,
     teleport,
+    hangUnder,
     respawn,
     setGravity,
   };
