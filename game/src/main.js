@@ -7,6 +7,7 @@ import { AIR, BLOCKS, BUILDABLE, CLOUD, CRYSTAL } from './blocks.js';
 import { createHud } from './hud.js';
 import { createPlayer } from './player.js';
 import { createRenderer } from './render.js';
+import { createSound } from './sound.js';
 import { stageShot } from './shots.js';
 import { createWorld, DEFAULT_SEED } from './world.js';
 
@@ -21,6 +22,7 @@ const canvas = document.getElementById('game');
 const world = createWorld(seed);
 const view = createRenderer(canvas, world);
 const hud = createHud();
+const sound = createSound();
 
 // Spawn looking out across the home island toward the nearest satellite: sky, a rim and a place to go.
 const neighbour = world.satellites[0];
@@ -29,6 +31,9 @@ const player = createPlayer(world, { ...world.spawn, yaw: spawnYaw, pitch: -0.06
 
 const held = { number: 1, id: BUILDABLE[0] };
 const taken = { count: 0 };
+const session = { started: false, over: null, startedAt: 0 };
+// The two entry points the test handle can call; runGame fills them in.
+const hook = { start: () => {}, restart: () => {} };
 let flipped = false;
 
 function selectBlock(index) {
@@ -54,13 +59,23 @@ function mine() {
   if (id === AIR || id === CLOUD) return;
   world.set(hit.x, hit.y, hit.z, AIR);
   view.puff(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, BLOCKS[id].top);
+  sound.mine();
   if (id !== CRYSTAL) return;
   const sky = world.skyCrystals.find((c) => !c.taken && c.x === hit.x && c.y === hit.y && c.z === hit.z);
-  if (sky === undefined) return;
-  sky.taken = true;
+  if (sky !== undefined) collectCrystal(sky);
+}
+
+/** Take a sky crystal: out of the world, into the count, and a chime. Six wins the run. */
+function collectCrystal(crystal) {
+  if (crystal.taken) return;
+  crystal.taken = true;
+  world.set(crystal.x, crystal.y, crystal.z, AIR);
+  view.puff(crystal.x + 0.5, crystal.y + 0.5, crystal.z + 0.5, BLOCKS[CRYSTAL].top);
   taken.count += 1;
   hud.setCrystals(taken.count, world.skyCrystals.length);
-  hud.flash(taken.count === world.skyCrystals.length ? 'All six sky crystals — the isles are yours' : `Sky crystal ${taken.count} / ${world.skyCrystals.length}`);
+  hud.flash(`Sky crystal ${taken.count} / ${world.skyCrystals.length}`);
+  sound.chime();
+  if (taken.count === world.skyCrystals.length) finish('win');
 }
 
 /** Turn gravity over: the player falls up, the camera turns over and the sky goes violet. */
@@ -69,7 +84,57 @@ function setGravity(on, say = true) {
   player.setGravity(on);
   view.setGravity(on);
   hud.setGravity(on);
-  if (say) hud.flash(on ? 'Gravity flipped — you fall up' : 'Gravity back down — feet on the isle');
+  if (say) {
+    hud.flash(on ? 'Gravity flipped — you fall up' : 'Gravity back down — feet on the isle');
+    sound.flip();
+  }
+}
+
+/** End the run on the win or lose card, with the clock stopped. */
+function finish(kind) {
+  if (session.over !== null) return;
+  session.over = kind;
+  const seconds = (performance.now() - session.startedAt) / 1000;
+  hud.showEnd(kind, { crystals: taken.count, total: world.skyCrystals.length, seconds });
+  if (kind === 'win') sound.win();
+  else sound.lose();
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+}
+
+/** Put every crystal back, respawn the body and start the clock again. */
+function restart() {
+  if (session.over === null) return;
+  for (const crystal of world.skyCrystals) {
+    crystal.taken = false;
+    world.set(crystal.x, crystal.y, crystal.z, CRYSTAL);
+  }
+  taken.count = 0;
+  hud.setCrystals(0, world.skyCrystals.length);
+  setGravity(false, false);
+  player.respawn();
+  session.over = null;
+  session.startedAt = performance.now();
+  hud.hideEnd();
+  hud.setPlaying(true);
+  sound.unlock();
+  lockPointer();
+}
+
+/** Ask for the pointer, ignoring a browser that refuses it. */
+function lockPointer() {
+  const request = canvas.requestPointerLock();
+  if (request && typeof request.catch === 'function') request.catch(() => {});
+}
+
+/** Leave the title card: the clock starts and the pointer locks. */
+function start() {
+  if (session.started) return;
+  session.started = true;
+  session.startedAt = performance.now();
+  hud.setTitle(false);
+  hud.setPlaying(true);
+  sound.unlock();
+  lockPointer();
 }
 
 /** Place the held block against the aimed face, never inside the player. */
@@ -82,9 +147,12 @@ function place() {
   if (!world.inside(x, y, z) || world.get(x, y, z) !== AIR) return;
   if (player.overlapsBlock(x, y, z)) return;
   world.set(x, y, z, held.id);
+  sound.place();
 }
 
 function runShot(name) {
+  hud.setTitle(false);
+  hud.hideEnd();
   hud.setShot(true);
   if (name === 'play') {
     hud.setPlaying(true);
@@ -104,24 +172,41 @@ function runShot(name) {
 }
 
 function runGame() {
-  hud.setPlaying(true);
+  hud.setPlaying(false);
+  hud.setTitle(true);
+  hud.setGravity(false);
   selectBlock(0);
   hud.setCrystals(0, world.skyCrystals.length);
   hud.onFlip(() => setGravity(!flipped));
+  hud.onStart(() => start());
+  hud.onEndButton(() => restart());
+  hook.start = start;
+  hook.restart = restart;
+
   const keys = new Set();
   const input = { forward: 0, right: 0, jump: false };
   let jumpQueued = false;
   const locked = () => document.pointerLockElement === canvas;
+  const live = () => session.started && session.over === null;
+
+  /** Pick up any sky crystal the body has walked up to. */
+  function collectNearby() {
+    const c = player.center();
+    for (const crystal of world.skyCrystals) {
+      if (crystal.taken) continue;
+      const dx = crystal.x + 0.5 - c.x;
+      const dy = crystal.y + 0.5 - c.y;
+      const dz = crystal.z + 0.5 - c.z;
+      if (dx * dx + dy * dy + dz * dz <= 2.25) collectCrystal(crystal);
+    }
+  }
 
   canvas.addEventListener('click', () => {
-    if (!locked()) {
-      const request = canvas.requestPointerLock();
-      if (request && typeof request.catch === 'function') request.catch(() => {});
-    }
+    if (!session.started || !locked()) lockPointer();
   });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
   canvas.addEventListener('mousedown', (event) => {
-    if (!locked()) return;
+    if (!live() || !locked()) return;
     event.preventDefault();
     if (event.button === 0) mine();
     else if (event.button === 2) place();
@@ -132,10 +217,16 @@ function runGame() {
     if (!locked()) keys.clear();
   });
   document.addEventListener('mousemove', (event) => {
-    if (locked()) player.look(event.movementX, event.movementY);
+    if (live() && locked()) player.look(event.movementX, event.movementY);
   });
 
   window.addEventListener('keydown', (event) => {
+    if (event.code === 'KeyR' && session.over !== null) {
+      event.preventDefault();
+      restart();
+      return;
+    }
+    if (!live()) return;
     if (event.code === 'Space') {
       event.preventDefault();
       jumpQueued = true;
@@ -157,18 +248,18 @@ function runGame() {
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
 
-    input.forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-    input.right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    input.jump = jumpQueued || keys.has('Space');
-    jumpQueued = false;
-    const result = player.update(dt, input);
-    if (result !== null) {
-      // Out of the world: the player has already turned gravity back down, so the sky follows.
-      if (flipped !== player.state.flipped) setGravity(player.state.flipped, false);
-      hud.flash(result === 'fell' ? 'Fell into the sky — back on the isle' : 'The sky let go — gravity back down');
+    if (live()) {
+      input.forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+      input.right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+      input.jump = jumpQueued || keys.has('Space');
+      jumpQueued = false;
+      collectNearby();
+      if (player.update(dt, input) === 'fell') finish('lose');
+    } else {
+      jumpQueued = false;
     }
 
-    view.setTarget(locked() ? aim() : null);
+    view.setTarget(live() && locked() ? aim() : null);
     view.setCamera(player.cameraPose());
     view.update(dt);
     view.render();
@@ -195,6 +286,25 @@ window.__flipfall = {
   },
   get gravity() {
     return flipped ? 'up' : 'down';
+  },
+  get status() {
+    if (!session.started) return 'title';
+    return session.over ?? 'playing';
+  },
+  get time() {
+    return session.started ? (performance.now() - session.startedAt) / 1000 : 0;
+  },
+  get center() {
+    return player.center();
+  },
+  teleport(x, y, z) {
+    player.teleport(x, y, z);
+  },
+  start() {
+    hook.start();
+  },
+  restart() {
+    hook.restart();
   },
   setGravity(on) {
     setGravity(on === true);

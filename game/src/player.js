@@ -139,6 +139,22 @@ export function createPlayer(world, spawn) {
     return boxHitsBlock(state.x, state.y, state.z, bx, by, bz);
   }
 
+  /** The middle of the body: what the game measures crystal pickups against. */
+  function center() {
+    return { x: state.x, y: state.y + HEIGHT / 2, z: state.z };
+  }
+
+  /** Put the body at a point, still and airborne (the test handle uses this). */
+  function teleport(x, y, z) {
+    state.x = x;
+    state.y = y;
+    state.z = z;
+    state.vx = 0;
+    state.vy = 0;
+    state.vz = 0;
+    state.onGround = false;
+  }
+
   /**
    * Advance one frame: steer the horizontal velocity toward the wish direction, jump when the feet
    * are down, fall, then slide along each axis. Returns 'fell' when the body drops out of the world.
@@ -166,17 +182,9 @@ export function createPlayer(world, spawn) {
     state.onGround = false;
     slide('y', state.vy * dt);
 
-    // Risen out of the top of the sky: the pull gives out and gravity comes back down, so the body
-    // falls onto the isles instead of being lost. Dropped out of the bottom: back to the home crown.
-    if (state.flipped && state.y > world.size.y + 2) {
-      state.flipped = false;
-      return 'skyfell';
-    }
-    if (state.y < -12) {
-      state.flipped = false;
-      respawn();
-      return 'fell';
-    }
+    // Out of the sky either way — risen past the top while flipped, or dropped below the islands:
+    // the run is lost, and the game stops updating the body until it restarts.
+    if (state.y < -12 || (state.flipped && state.y > world.size.y + 2)) return 'fell';
     return null;
   }
 
@@ -196,6 +204,8 @@ export function createPlayer(world, spawn) {
     eye,
     cameraPose,
     overlapsBlock,
+    center,
+    teleport,
     respawn,
     setGravity,
   };
