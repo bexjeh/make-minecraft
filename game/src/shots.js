@@ -1,8 +1,9 @@
-// The fixed camera poses behind ?shot=start|play|end: each one frames the same seeded sky (so the
-// same seed always gives the same picture) from a different place, with no clock and no random.
+// The fixed scenic camera poses behind ?shot=start and ?shot=end: each one frames the same seeded
+// sky (so the same seed always gives the same picture) with no clock and no random. The play shot is
+// not here: it is the player's own first-person view from spawn.
 export const SHOT_NAMES = ['start', 'play', 'end'];
 
-/** The camera pose for a shot, or for `start` when the name is not a shot. */
+/** The scenic camera pose for a shot, or for `start` when the name is not a scenic shot. */
 export function stageShot(name, world) {
   const home = world.islands[0];
   const { cx, cz, topY } = home;
@@ -12,9 +13,6 @@ export function stageShot(name, world) {
     fov,
   });
 
-  if (name === 'play') {
-    return pose(cx + 36, topY + 24, cz + 40, cx - 1, topY - 5, cz - 1, 50);
-  }
   if (name === 'end') {
     return pose(cx - 34, topY - 32, cz + 70, cx, topY - 9, cz, 48);
   }

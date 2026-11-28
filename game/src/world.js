@@ -175,6 +175,7 @@ export function createWorld(seed = DEFAULT_SEED) {
     for (let attempt = 0; attempt < 120 && planted < wanted; attempt += 1) {
       const col = island.columns[Math.floor(random() * island.columns.length)];
       if (col === undefined || col.edge < 0.45) continue;
+      if (Math.hypot(col.x - 48, col.z - 48) < 11) continue;
       if (get(col.x, col.surf, col.z) !== GRASS) continue;
       if (island.columns.some((other) => other !== col && get(other.x, other.surf, other.z) === WOOD)) continue;
       plantTree(col.x, col.z, col.surf);
@@ -207,6 +208,55 @@ export function createWorld(seed = DEFAULT_SEED) {
   while (spawnY > 0 && get(48, spawnY, 48) === AIR) spawnY -= 1;
   const spawn = { x: 48.5, y: spawnY + 1, z: 48.5 };
 
+  /**
+   * Cast from `origin` along `direction` up to `maxDistance` blocks and return the first solid block
+   * hit with the face it was entered through, or null. A voxel DDA, so it never misses a block.
+   */
+  function raycast(origin, direction, maxDistance) {
+    let x = Math.floor(origin.x);
+    let y = Math.floor(origin.y);
+    let z = Math.floor(origin.z);
+    const stepX = Math.sign(direction.x);
+    const stepY = Math.sign(direction.y);
+    const stepZ = Math.sign(direction.z);
+    const deltaX = stepX === 0 ? Infinity : Math.abs(1 / direction.x);
+    const deltaY = stepY === 0 ? Infinity : Math.abs(1 / direction.y);
+    const deltaZ = stepZ === 0 ? Infinity : Math.abs(1 / direction.z);
+    let maxX = stepX === 0 ? Infinity : (stepX > 0 ? x + 1 - origin.x : origin.x - x) * deltaX;
+    let maxY = stepY === 0 ? Infinity : (stepY > 0 ? y + 1 - origin.y : origin.y - y) * deltaY;
+    let maxZ = stepZ === 0 ? Infinity : (stepZ > 0 ? z + 1 - origin.z : origin.z - z) * deltaZ;
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    let travelled = 0;
+    while (travelled <= maxDistance) {
+      if (solidAt(x, y, z)) return { x, y, z, nx, ny, nz };
+      if (maxX <= maxY && maxX <= maxZ) {
+        x += stepX;
+        travelled = maxX;
+        maxX += deltaX;
+        nx = -stepX;
+        ny = 0;
+        nz = 0;
+      } else if (maxY <= maxZ) {
+        y += stepY;
+        travelled = maxY;
+        maxY += deltaY;
+        nx = 0;
+        ny = -stepY;
+        nz = 0;
+      } else {
+        z += stepZ;
+        travelled = maxZ;
+        maxZ += deltaZ;
+        nx = 0;
+        ny = 0;
+        nz = -stepZ;
+      }
+    }
+    return null;
+  }
+
   return {
     seed,
     size: { ...SIZE },
@@ -215,6 +265,7 @@ export function createWorld(seed = DEFAULT_SEED) {
     set,
     solidAt,
     inside,
+    raycast,
     islands,
     crystals,
     spawn,

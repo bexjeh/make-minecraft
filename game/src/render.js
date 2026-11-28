@@ -175,6 +175,91 @@ export function createRenderer(canvas, world) {
   bounce.position.set(-60, -20, -70);
   scene.add(bounce);
 
+  // The outline around the block under the crosshair, so mining and building are aimed at something.
+  const target = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006)),
+    new THREE.LineBasicMaterial({ color: 0x11232e, transparent: true, opacity: 0.55 }),
+  );
+  target.visible = false;
+  scene.add(target);
+
+  // A small pool of block-break chips: one Points cloud, reused by every puff, deterministic per run.
+  const PARTICLE_MAX = 72;
+  const positions = new Float32Array(PARTICLE_MAX * 3).fill(-9999);
+  const colors = new Float32Array(PARTICLE_MAX * 3);
+  const baseColors = new Float32Array(PARTICLE_MAX * 3);
+  const velocities = new Float32Array(PARTICLE_MAX * 3);
+  const lives = new Float32Array(PARTICLE_MAX);
+  const particleGeometry = new THREE.BufferGeometry();
+  particleGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  particleGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const particles = new THREE.Points(
+    particleGeometry,
+    new THREE.PointsMaterial({ size: 0.17, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  particles.frustumCulled = false;
+  scene.add(particles);
+  let particleCursor = 0;
+  let particleSeed = 0x9e3779b9;
+  const particleRandom = () => {
+    particleSeed = (Math.imul(particleSeed, 1664525) + 1013904223) >>> 0;
+    return particleSeed / 4294967296;
+  };
+  const chipTint = new THREE.Color();
+
+  /** Throw a handful of chips out of the block at (x, y, z), tinted with its colour. */
+  function puff(x, y, z, hex) {
+    chipTint.setHex(hex);
+    for (let i = 0; i < 12; i += 1) {
+      const p = particleCursor;
+      particleCursor = (particleCursor + 1) % PARTICLE_MAX;
+      positions[p * 3] = x + (particleRandom() - 0.5) * 0.7;
+      positions[p * 3 + 1] = y + (particleRandom() - 0.5) * 0.7;
+      positions[p * 3 + 2] = z + (particleRandom() - 0.5) * 0.7;
+      velocities[p * 3] = (particleRandom() - 0.5) * 3.4;
+      velocities[p * 3 + 1] = 1.4 + particleRandom() * 3.2;
+      velocities[p * 3 + 2] = (particleRandom() - 0.5) * 3.4;
+      lives[p] = 0.45 + particleRandom() * 0.4;
+      const glow = 0.85 + particleRandom() * 0.3;
+      baseColors[p * 3] = chipTint.r * glow;
+      baseColors[p * 3 + 1] = chipTint.g * glow;
+      baseColors[p * 3 + 2] = chipTint.b * glow;
+    }
+    particleGeometry.attributes.position.needsUpdate = true;
+  }
+
+  /** Settle the chips: fly, fall a little, and fade out by their remaining life. */
+  function update(dt) {
+    let live = false;
+    for (let p = 0; p < PARTICLE_MAX; p += 1) {
+      if (lives[p] <= 0) continue;
+      lives[p] -= dt;
+      if (lives[p] <= 0) {
+        positions[p * 3 + 1] = -9999;
+        continue;
+      }
+      live = true;
+      positions[p * 3] += velocities[p * 3] * dt;
+      positions[p * 3 + 1] += velocities[p * 3 + 1] * dt;
+      positions[p * 3 + 2] += velocities[p * 3 + 2] * dt;
+      velocities[p * 3 + 1] -= 11 * dt;
+      const fade = Math.min(1, lives[p] * 3.5);
+      colors[p * 3] = baseColors[p * 3] * fade;
+      colors[p * 3 + 1] = baseColors[p * 3 + 1] * fade;
+      colors[p * 3 + 2] = baseColors[p * 3 + 2] * fade;
+    }
+    if (live) {
+      particleGeometry.attributes.position.needsUpdate = true;
+      particleGeometry.attributes.color.needsUpdate = true;
+    }
+  }
+
+  /** Ring the block under the crosshair, or clear the ring. */
+  function setTarget(hit) {
+    target.visible = hit !== null && hit !== undefined;
+    if (target.visible) target.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+  }
+
   function setCamera(pose) {
     aimCamera(camera, pose);
   }
@@ -195,5 +280,5 @@ export function createRenderer(canvas, world) {
     renderer.dispose();
   }
 
-  return { renderer, scene, camera, setCamera, render, resize, dispose };
+  return { renderer, scene, camera, setCamera, setTarget, puff, update, render, resize, dispose };
 }
