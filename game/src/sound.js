@@ -4,6 +4,7 @@
 // has none, or refuses the context, every call quietly does nothing.
 export function createSound() {
   let context = null;
+  let bus = null;
 
   /** The shared AudioContext, made on first use. */
   function audio() {
@@ -16,6 +17,51 @@ export function createSound() {
       return null;
     }
     return context;
+  }
+
+  /**
+   * The mix bus every sound goes through: a high-pass that clears the rumble at 35 Hz, a compressor
+   * that levels the blips, a low-pass that takes the fizz off at 18 kHz, and a limiter that catches
+   * the peaks, so a mine and a win sit in the same mix instead of one drowning the other.
+   */
+  function mix() {
+    if (bus !== null) return bus;
+    const ctx = audio();
+    if (ctx === null) return null;
+    try {
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 35;
+      highpass.Q.value = 0.7;
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -18;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.18;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 18000;
+      lowpass.Q.value = 0.7;
+
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -2;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.08;
+
+      highpass.connect(compressor);
+      compressor.connect(lowpass);
+      lowpass.connect(limiter);
+      limiter.connect(ctx.destination);
+      bus = highpass;
+    } catch {
+      return null;
+    }
+    return bus;
   }
 
   /** One short tone: sweep `freq` to `to` over `dur`, with a quick attack and decay. */
@@ -33,7 +79,9 @@ export function createSound() {
       amp.gain.exponentialRampToValueAtTime(gain, start + 0.012);
       amp.gain.exponentialRampToValueAtTime(0.0001, start + dur);
       osc.connect(amp);
-      amp.connect(ctx.destination);
+      const output = mix();
+      if (output === null) return;
+      amp.connect(output);
       osc.start(start);
       osc.stop(start + dur + 0.02);
     } catch {
@@ -69,6 +117,11 @@ export function createSound() {
       [523, 659, 784, 1046].forEach((freq, i) => {
         blip({ freq, dur: 0.2, type: 'triangle', gain: 0.09, at: i * 0.12 });
       });
+    },
+    /** Feet back on the isle: a soft wooden thud, harder the faster the landing. */
+    land(hard = false) {
+      blip({ freq: hard ? 120 : 96, to: hard ? 48 : 62, dur: hard ? 0.16 : 0.1, type: 'sine', gain: hard ? 0.13 : 0.07 });
+      if (hard) blip({ freq: 70, to: 40, dur: 0.2, type: 'triangle', gain: 0.08, at: 0.01 });
     },
     /** Lost to the void: one low, falling note. */
     lose() {

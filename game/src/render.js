@@ -205,8 +205,9 @@ export function createRenderer(canvas, world) {
   target.visible = false;
   scene.add(target);
 
-  // A small pool of block-break chips: one Points cloud, reused by every puff, deterministic per run.
-  const PARTICLE_MAX = 72;
+  // One fixed pool of chips for every effect: one Points cloud, pre-allocated, dead slots recycled,
+  // never allocated in the loop. Deterministic per run (it is given a seed, not Math.random).
+  const PARTICLE_MAX = 240;
   const positions = new Float32Array(PARTICLE_MAX * 3).fill(-9999);
   const colors = new Float32Array(PARTICLE_MAX * 3);
   const baseColors = new Float32Array(PARTICLE_MAX * 3);
@@ -229,29 +230,49 @@ export function createRenderer(canvas, world) {
   };
   const chipTint = new THREE.Color();
 
+  /** Write one chip into the next free slot of the pool, recycling the oldest if it is full. */
+  function chip(x, y, z, hex, spread, lift) {
+    chipTint.setHex(hex);
+    const p = particleCursor;
+    particleCursor = (particleCursor + 1) % PARTICLE_MAX;
+    positions[p * 3] = x + (particleRandom() - 0.5) * 0.7;
+    positions[p * 3 + 1] = y + (particleRandom() - 0.5) * 0.7;
+    positions[p * 3 + 2] = z + (particleRandom() - 0.5) * 0.7;
+    velocities[p * 3] = (particleRandom() - 0.5) * spread;
+    velocities[p * 3 + 1] = lift + particleRandom() * spread;
+    velocities[p * 3 + 2] = (particleRandom() - 0.5) * spread;
+    lives[p] = 0.45 + particleRandom() * 0.4;
+    const glow = 0.85 + particleRandom() * 0.3;
+    baseColors[p * 3] = chipTint.r * glow;
+    baseColors[p * 3 + 1] = chipTint.g * glow;
+    baseColors[p * 3 + 2] = chipTint.b * glow;
+  }
+
   /** Throw a handful of chips out of the block at (x, y, z), tinted with its colour. */
   function puff(x, y, z, hex) {
-    chipTint.setHex(hex);
-    for (let i = 0; i < 12; i += 1) {
-      const p = particleCursor;
-      particleCursor = (particleCursor + 1) % PARTICLE_MAX;
-      positions[p * 3] = x + (particleRandom() - 0.5) * 0.7;
-      positions[p * 3 + 1] = y + (particleRandom() - 0.5) * 0.7;
-      positions[p * 3 + 2] = z + (particleRandom() - 0.5) * 0.7;
-      velocities[p * 3] = (particleRandom() - 0.5) * 3.4;
-      velocities[p * 3 + 1] = 1.4 + particleRandom() * 3.2;
-      velocities[p * 3 + 2] = (particleRandom() - 0.5) * 3.4;
-      lives[p] = 0.45 + particleRandom() * 0.4;
-      const glow = 0.85 + particleRandom() * 0.3;
-      baseColors[p * 3] = chipTint.r * glow;
-      baseColors[p * 3 + 1] = chipTint.g * glow;
-      baseColors[p * 3 + 2] = chipTint.b * glow;
-    }
+    for (let i = 0; i < 14; i += 1) chip(x, y, z, hex, 3.4, 1.4);
     particleGeometry.attributes.position.needsUpdate = true;
+  }
+
+  /** A burst in every direction: the flip's ring of air, a crystal's sparkle, a heavy landing. */
+  function burst(x, y, z, hex, count, speed = 4.5) {
+    for (let i = 0; i < count; i += 1) chip(x, y, z, hex, speed * 2, speed * 0.4);
+    particleGeometry.attributes.position.needsUpdate = true;
+  }
+
+  // Camera shake: the feel layer sets trauma squared here, and the camera itself is nudged, never
+  // the world. The staged shots never set it, so their pictures stay the same.
+  let shake = 0;
+  let shakePhase = 0;
+
+  /** Set the shake strength, trauma squared, 0..1. */
+  function setShake(strength) {
+    shake = strength > 0 ? Math.min(1, strength) : 0;
   }
 
   /** Settle the chips: fly, fall a little, and fade out by their remaining life. */
   function update(dt) {
+    shakePhase += dt;
     let live = false;
     for (let p = 0; p < PARTICLE_MAX; p += 1) {
       if (lives[p] <= 0) continue;
@@ -282,8 +303,16 @@ export function createRenderer(canvas, world) {
     if (target.visible) target.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
   }
 
+  /** Place the camera at a pose, shaken by up to 16 screen pixels while trauma rings out. */
   function setCamera(pose) {
     aimCamera(camera, pose);
+    if (shake > 0.0005) {
+      const pixels = shake * 16;
+      const perPixel = ((camera.fov * Math.PI) / 180) / Math.max(1, renderer.domElement.clientHeight || 1);
+      camera.rotateX(Math.sin(shakePhase * 61.7) * pixels * perPixel);
+      camera.rotateY(Math.cos(shakePhase * 47.3 + 1.2) * pixels * perPixel * 0.8);
+      camera.rotateZ(Math.sin(shakePhase * 39.1 + 2.4) * pixels * perPixel * 0.5);
+    }
   }
 
   /** Repaint the sky and move the sun under the islands when gravity turns over. */
@@ -317,5 +346,5 @@ export function createRenderer(canvas, world) {
     renderer.dispose();
   }
 
-  return { renderer, scene, camera, setCamera, setGravity, setTarget, puff, update, render, refresh, resize, dispose };
+  return { renderer, scene, camera, setCamera, setGravity, setTarget, setShake, puff, burst, update, render, refresh, resize, dispose };
 }

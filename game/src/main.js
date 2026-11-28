@@ -4,8 +4,9 @@
 // the title over the archipelago, play is the flipped first-person view hung under the home island,
 // end is a built cabin on the crown), paints twice and sets window.__shotReady for a screenshot.
 // window.__flipfall exposes a tiny handle for tests.
-import { AIR, BLOCKS, BUILDABLE, CLOUD, CRYSTAL } from './blocks.js';
+import { AIR, BLOCKS, BUILDABLE, CLOUD, CRYSTAL, DIRT, GRASS, STONE } from './blocks.js';
 import { createHud } from './hud.js';
+import { createJuice } from './juice.js';
 import { createPlayer } from './player.js';
 import { createRenderer } from './render.js';
 import { createSound } from './sound.js';
@@ -24,6 +25,7 @@ const world = createWorld(seed);
 const view = createRenderer(canvas, world);
 const hud = createHud();
 const sound = createSound();
+const juice = createJuice();
 
 // Spawn looking out across the home island toward the nearest satellite: sky, a rim and a place to go.
 const neighbour = world.satellites[0];
@@ -63,6 +65,8 @@ function mine() {
   world.set(hit.x, hit.y, hit.z, AIR);
   stale = true;
   view.puff(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, BLOCKS[id].top);
+  juice.addTrauma(0.24);
+  juice.hitStop(45);
   sound.mine();
   if (id !== CRYSTAL) return;
   const sky = world.skyCrystals.find((c) => !c.taken && c.x === hit.x && c.y === hit.y && c.z === hit.z);
@@ -75,7 +79,8 @@ function collectCrystal(crystal) {
   crystal.taken = true;
   world.set(crystal.x, crystal.y, crystal.z, AIR);
   stale = true;
-  view.puff(crystal.x + 0.5, crystal.y + 0.5, crystal.z + 0.5, BLOCKS[CRYSTAL].top);
+  view.burst(crystal.x + 0.5, crystal.y + 0.5, crystal.z + 0.5, BLOCKS[CRYSTAL].top, 30, 5);
+  juice.addTrauma(0.16);
   taken.count += 1;
   hud.setCrystals(taken.count, world.skyCrystals.length);
   hud.flash(`Sky crystal ${taken.count} / ${world.skyCrystals.length}`);
@@ -91,6 +96,14 @@ function setGravity(on, say = true) {
   hud.setGravity(on);
   if (say) {
     hud.flash(on ? 'Gravity flipped — you fall up' : 'Gravity back down — feet on the isle');
+    // A ring of air pushed out around the body, not a puff in the lens: four bursts at arm's length.
+    const c = player.center();
+    const tint = on ? BLOCKS[CRYSTAL].top : BLOCKS[GRASS].top;
+    for (let i = 0; i < 4; i += 1) {
+      const angle = (i / 4) * Math.PI * 2;
+      view.burst(c.x + Math.cos(angle) * 2.2, c.y, c.z + Math.sin(angle) * 2.2, tint, 10, 3.4);
+    }
+    juice.addTrauma(0.6);
     sound.flip();
   }
 }
@@ -101,6 +114,9 @@ function finish(kind) {
   session.over = kind;
   const seconds = (performance.now() - session.startedAt) / 1000;
   hud.showEnd(kind, { crystals: taken.count, total: world.skyCrystals.length, seconds });
+  const c = player.center();
+  view.burst(c.x, c.y, c.z, kind === 'win' ? BLOCKS[CRYSTAL].top : BLOCKS[STONE].color, kind === 'win' ? 40 : 24, 7);
+  juice.addTrauma(kind === 'win' ? 0.6 : 0.45);
   if (kind === 'win') sound.win();
   else sound.lose();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -154,6 +170,8 @@ function place() {
   if (player.overlapsBlock(x, y, z)) return;
   world.set(x, y, z, held.id);
   stale = true;
+  view.burst(x + 0.5, y + 0.5, z + 0.5, BLOCKS[held.id].top, 8, 2.6);
+  juice.addTrauma(0.06);
   sound.place();
 }
 
@@ -207,6 +225,17 @@ function runGame() {
   let jumpQueued = false;
   const locked = () => document.pointerLockElement === canvas;
   const live = () => session.started && session.over === null;
+
+  /** Feet on the isle: a squash, a dust puff and a thud, harder the longer the fall. */
+  function land(speed) {
+    const c = player.center();
+    const hard = speed > 14;
+    juice.squash();
+    view.burst(c.x, c.y - 0.8, c.z, BLOCKS[DIRT].top, hard ? 18 : 9, hard ? 4.4 : 3);
+    juice.addTrauma(hard ? 0.28 : 0.1);
+    if (hard) juice.hitStop(60);
+    sound.land(hard);
+  }
 
   /** Pick up any sky crystal the body has walked up to. */
   function collectNearby() {
@@ -267,16 +296,27 @@ function runGame() {
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
 
-    if (live()) {
+    // A hit-stop freezes the world's update step for 30 to 80 ms and keeps drawing, so a big hit
+    // lands. Routine actions never set one.
+    if (live() && !juice.frozen()) {
       input.forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
       input.right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
       input.jump = jumpQueued || keys.has('Space');
       jumpQueued = false;
+      const falling = player.state.vy;
+      const wasOnGround = player.state.onGround;
       collectNearby();
       if (player.update(dt, input) === 'fell') finish('lose');
+      else if (!wasOnGround && player.state.onGround && falling < -5) land(-falling);
     } else {
       jumpQueued = false;
     }
+    juice.step(dt);
+    const squash = juice.squashLeft();
+    canvas.style.transform = squash > 0.002
+      ? `scale(${(1 + 0.32 * squash).toFixed(3)}, ${(1 - 0.28 * squash).toFixed(3)})`
+      : '';
+    view.setShake(juice.shake());
 
     if (stale) {
       stale = false;
@@ -310,6 +350,13 @@ window.__flipfall = {
   get gravity() {
     return flipped ? 'up' : 'down';
   },
+  get shake() {
+    return juice.shake();
+  },
+  get squash() {
+    return juice.squashLeft();
+  },
+
   get status() {
     if (!session.started) return 'title';
     return session.over ?? 'playing';
